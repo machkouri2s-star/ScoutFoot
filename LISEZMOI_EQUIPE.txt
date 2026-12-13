@@ -1,0 +1,28 @@
+SCOUTFOOT - TEST EN EQUIPE
+==========================
+
+Vous avez besoin de Python 3.12 (pas 3.13 ni 3.14).
+Telechargement : python.org/downloads/windows  -> choisir une version 3.12.x -> "Install Now".
+
+ETAPE 1 - Installer (une seule fois, avec internet, 5 a 15 minutes)
+  Double-cliquez sur   installer_leger.bat
+  Attendez le message "Installation terminee". Si une erreur "Read timed out" apparait,
+  fermez la fenetre et relancez le fichier : il reprend ou il s'etait arrete.
+
+ETAPE 2 - Lancer
+  Double-cliquez sur   lancer.bat
+  Le navigateur s'ouvre sur ScoutFoot (sinon ouvrir http://localhost:8501).
+  Si Windows demande une autorisation de pare-feu, cliquer sur Autoriser.
+
+ETAPE 3 - Tester
+  Page de connexion -> boutons "Entrer comme recruteur (demo)" et "Entrer comme joueur (demo)".
+  Vous pouvez aussi creer un compte de TEST avec un faux nom.
+  Chacune a sa propre base : vos comptes ne sont pas partages avec les autres.
+
+OPTIONNEL - Analyse video reelle
+  Double-cliquez sur   installer_video.bat   (tres long, gros telechargement).
+  Sans cela, tout fonctionne sauf l'analyse d'une nouvelle video
+  (un message d'erreur clair s'affiche).
+
+IMPORTANT : ne mettez pas de vraies videos de personnes sans leur accord.
+Pour arreter l'application : fermer la fenetre noire.
