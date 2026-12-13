@@ -1,0 +1,12 @@
+# Données personnelles : ne jamais publier
+videos/
+results/
+*.db
+players_demo*.csv
+video_profiles.csv
+# Environnement et fichiers temporaires
+venv/
+__pycache__/
+*.pyc
+yolov8n.pt
+*.log
