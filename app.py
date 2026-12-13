@@ -2,8 +2,10 @@
 
 Lancer avec :  streamlit run app.py
 """
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -15,16 +17,47 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import db
-from analyze_video import quality_warnings
+from analyze_video import SPRINT_MS, quality_warnings
 from scoring import (ATTRS, IND, IND_LABELS, LABELS_FR, VIDEO_BOUNDS, VIDEO_WEIGHTS, WEIGHTS,
                      add_scores, enrich_result, recommend, recommend_candidate, video_index)
 
 BASE = Path(__file__).resolve().parent
 RESULTS = BASE / "results"
 VIDEOS = BASE / "videos"
+VALIDATION = BASE / "validation.csv"
+VAL_COLS = ["video", "true_distance_m", "est_distance_m", "dist_err_pct", "true_touches", "est_touches"]
 
 st.set_page_config(page_title="ScoutFoot", page_icon="⚽", layout="wide")
 db.init()
+
+# Sur l'ordinateur du stand, le moteur vidéo (ultralytics) est installé : analyse en direct possible.
+# Sur la version en ligne (hébergement gratuit), il est absent : on affiche des analyses pré-calculées.
+VIDEO_ENGINE = importlib.util.find_spec("ultralytics") is not None
+
+
+@st.cache_resource
+def seed_demo():
+    """Version en ligne : charge les analyses pré-calculées du dossier demo_results
+    (vraies vidéos, avec consentement) dans le compte joueur de démonstration."""
+    src = BASE / "demo_results"
+    if not src.exists():
+        return False
+    demo = db.login(*db.DEMO_PLAYER)
+    if not demo or db.list_analyses(demo["id"]):
+        return False
+    RESULTS.mkdir(exist_ok=True)
+    for j in sorted(src.glob("*.json")):
+        for f in src.glob(f"{j.stem}*"):
+            shutil.copy(f, RESULTS / f.name)
+        res = json.loads(j.read_text())
+        db.add_analysis(demo["id"], j.stem, res.get("video", j.stem))
+        db.set_visible(demo["id"], 1)
+    if (src / "validation.csv").exists() and not VALIDATION.exists():
+        shutil.copy(src / "validation.csv", VALIDATION)
+    return True
+
+
+seed_demo()
 
 BANNER = ("⚠️ Prototype : profils de démonstration fictifs, authentification simplifiée. "
           "Les analyses vidéo, elles, sont réelles.")
@@ -77,6 +110,43 @@ def latest_result(pid):
     return None, None
 
 
+def load_validation():
+    if VALIDATION.exists():
+        return pd.read_csv(VALIDATION)
+    return pd.DataFrame(columns=VAL_COLS)
+
+
+def save_validation(video, true_d, est_d, true_t, est_t):
+    err = abs(est_d - true_d) / true_d * 100 if true_d > 0 else float("nan")
+    row = {"video": video, "true_distance_m": true_d, "est_distance_m": est_d,
+           "dist_err_pct": round(err, 1), "true_touches": true_t if true_t > 0 else float("nan"),
+           "est_touches": est_t}
+    df = pd.concat([load_validation(), pd.DataFrame([row])], ignore_index=True)
+    df.to_csv(VALIDATION, index=False)
+
+
+def validation_summary():
+    df = load_validation()
+    d = df["dist_err_pct"].dropna()
+    t = df.dropna(subset=["true_touches"])
+    return {"n": len(d), "mae": float(d.mean()) if len(d) else None,
+            "nt": len(t),
+            "touch_gap": float((t["est_touches"] - t["true_touches"]).abs().mean()) if len(t) else None}
+
+
+def show_validation_summary():
+    s = validation_summary()
+    if not s["n"]:
+        st.info("Aucune mesure de validation enregistrée pour l'instant.")
+        return
+    msg = f"**Distance** : erreur moyenne de **{s['mae']:.1f} %** sur {s['n']} mesure(s) de référence."
+    if s["nt"]:
+        msg += (f"  \n**Touches de balle** : écart moyen de **{s['touch_gap']:.1f}** touche(s) "
+                f"par rapport au comptage manuel ({s['nt']} vidéo(s)).")
+    st.success(msg)
+    st.dataframe(load_validation(), width="stretch", hide_index=True)
+
+
 def radar_video(items, title=""):
     fig = go.Figure()
     names = [IND_LABELS[k] for k in IND]
@@ -119,12 +189,42 @@ def render_result(stem, res, owner=False):
         c.metric("Touches (approx.)", res["touches_estimated"])
         st.metric("Distance estimée", f"{res['distance_m']} m")
         st.caption(res.get("note", ""))
+    traj = RESULTS / res.get("trajectory", "")
+    if res.get("trajectory") and traj.exists() and res.get("trace_t"):
+        t1, t2 = st.columns(2)
+        with t1:
+            st.image(str(traj), caption="Trajectoire du joueur, colorée selon la vitesse")
+        with t2:
+            kmh = pd.Series([None if v is None else v for v in res["trace_kmh"]],
+                            dtype=float).rolling(3, center=True, min_periods=1).mean()
+            fig = go.Figure(go.Scatter(x=res["trace_t"], y=kmh, mode="lines", name="vitesse"))
+            fig.add_hline(y=round(SPRINT_MS * 3.6, 1), line_dash="dash",
+                          annotation_text=f"seuil de sprint ({SPRINT_MS * 3.6:.1f} km/h)")
+            fig.update_layout(height=340, xaxis_title="temps (s)", yaxis_title="km/h",
+                              title="Vitesse au cours du temps (moyenne mobile sur 3 mesures)",
+                              margin=dict(t=50, b=30))
+            st.plotly_chart(fig, width="stretch", key=f"spd_{stem}")
+    if owner:
+        with st.expander("Validation : comparer avec une mesure réelle"):
+            st.caption("Mesurez au mètre ruban la distance réellement parcourue (par exemple entre "
+                       "deux plots) et comptez les touches de balle à la main. L'application calcule l'erreur.")
+            v1, v2 = st.columns(2)
+            td = v1.number_input("Distance réelle parcourue (m)", min_value=0.0, value=20.0,
+                                 step=1.0, key=f"td_{stem}")
+            tt = v2.number_input("Touches de balle comptées à la main (0 = non compté)",
+                                 min_value=0, value=0, step=1, key=f"tt_{stem}")
+            st.write(f"Estimé par l'IA : **{res['distance_m']} m** et **{res['touches_estimated']} touches**.")
+            if st.button("Enregistrer cette mesure", key=f"sv_{stem}"):
+                save_validation(res["video"], float(td), float(res["distance_m"]), int(tt),
+                                int(res["touches_estimated"]))
+                st.success("Mesure enregistrée.")
+            show_validation_summary()
     ids_img = RESULTS / f"{stem}_ids.jpg"
     if owner and ids_img.exists():
         with st.expander("Ce n'est pas le bon joueur ? Choisir un autre numéro"):
             st.image(str(ids_img))
             video_file = VIDEOS / res["video"]
-            if video_file.exists():
+            if video_file.exists() and VIDEO_ENGINE:
                 ti = st.number_input("Numéro du joueur à analyser", min_value=1,
                                      value=int(res["track_id"]), step=1, key=f"ti_{stem}")
                 if st.button("Relancer l'analyse sur ce joueur", key=f"rerun_{stem}"):
@@ -204,6 +304,8 @@ authentification simplifiée (prototype).
 **Phase 2** : hébergement sécurisé, vérification d'e-mail, pilote avec une académie ou un club,
 puis caméras fixes sur quelques terrains avec accord des responsables.
 """)
+    st.subheader("Validation mesurée")
+    show_validation_summary()
     st.subheader("Bornes de l'indice vidéo")
     st.dataframe(pd.DataFrame({
         "indicateur": [IND_LABELS[k] for k in IND],
@@ -347,6 +449,11 @@ def player_home(user):
 
 def player_upload(user):
     st.header("Nouvelle vidéo")
+    if not VIDEO_ENGINE:
+        st.info("Version en ligne de démonstration : l'analyse vidéo (calcul lourd) n'y est pas "
+                "exécutée. Elle se démontre en direct sur l'ordinateur du stand, et les analyses "
+                "affichées dans « Mon espace » ont été calculées à l'avance sur de vraies vidéos.")
+        return
     st.markdown("""**Pour de bons résultats** : téléphone **immobile** (posé ou calé), en paysage,
 **un seul joueur** visible de la tête aux pieds à 5-10 m de la caméra, 15 à 30 secondes,
 bonne lumière, avec dribbles et courses rapides.""")
@@ -496,6 +603,9 @@ def recruiter_shortlist(user):
 st.title("⚽ ScoutFoot")
 st.caption("Rendre les talents visibles, aider les coachs à décider vite.")
 st.warning(BANNER)
+if not VIDEO_ENGINE:
+    st.info("Version en ligne de démonstration : n'entrez pas de vraies données personnelles. "
+            "Les comptes créés sont effacés à chaque redémarrage du serveur.")
 
 user = db.get_user(st.session_state["uid"]) if "uid" in st.session_state else None
 if "uid" in st.session_state and user is None:

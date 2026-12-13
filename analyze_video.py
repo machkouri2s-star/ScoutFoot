@@ -75,7 +75,13 @@ def compute_metrics(player: dict, ball: dict, fps_eff: float, player_height_m: f
         last = t
 
     duration = float((ns[-1] - ns[0]) / fps_eff)
+    # Vitesse instantanée au cours du temps (pour le graphique et la trajectoire)
+    t_mid = ((ns[:-1] + ns[1:]) / 2.0 - ns[0]) / fps_eff
+    trace_t = [round(float(t), 2) for t in t_mid]
+    trace_kmh = [round(float(s) * 3.6, 1) if np.isfinite(s) else None for s in speed]
     return {
+        "trace_t": trace_t,
+        "trace_kmh": trace_kmh,
         "duration_s": round(duration, 1),
         "distance_m": round(distance, 1),
         "avg_speed_kmh": round(avg * 3.6, 1),
@@ -129,6 +135,32 @@ def make_heatmap(xs, ys, background_bgr, out_png):
     plt.close(fig)
 
 
+def make_trajectory(xs, ys, kmh, background_bgr, out_png):
+    """Trajectoire du joueur sur l'image, colorée selon la vitesse (km/h)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+
+    h, w = background_bgr.shape[:2]
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    v = np.array([np.nan if s is None else s for s in kmh], float)
+    v = np.nan_to_num(v[:len(xs) - 1], nan=0.0)
+    pts = np.column_stack([xs, ys]).reshape(-1, 1, 2)
+    segs = np.concatenate([pts[:-1], pts[1:]], axis=1)[:len(v)]
+    fig, ax = plt.subplots(figsize=(8, 8 * h / w))
+    ax.imshow(background_bgr[:, :, ::-1], extent=[0, w, h, 0])
+    lc = LineCollection(segs, cmap="plasma", linewidths=3)
+    lc.set_array(v)
+    lc.set_clim(0, max(float(v.max()) if len(v) else 1.0, 10.0))
+    ax.add_collection(lc)
+    cb = fig.colorbar(lc, ax=ax, fraction=0.04, pad=0.02)
+    cb.set_label("vitesse (km/h)")
+    ax.axis("off")
+    fig.savefig(out_png, bbox_inches="tight", dpi=110)
+    plt.close(fig)
+
+
 def analyze(video_path, out_dir="results", track_id=None, stride=2, model_name="yolov8n.pt"):
     import cv2
     from ultralytics import YOLO
@@ -173,11 +205,14 @@ def analyze(video_path, out_dir="results", track_id=None, stride=2, model_name="
         track_id = max(tracks, key=lambda k: len(tracks[k]))   # le joueur le plus présent
     metrics = compute_metrics(tracks[track_id], ball, fps_eff)
     make_heatmap(metrics["xs"], metrics["ys"], first_frame, out / f"{name}_heatmap.png")
+    make_trajectory(metrics["xs"], metrics["ys"], metrics["trace_kmh"], first_frame,
+                    out / f"{name}_trajectory.png")
 
     result = {k: v for k, v in metrics.items() if k not in ("xs", "ys")}
     result.update({"video": video_path.name, "track_id": track_id,
                    "players_detected": sorted(tracks),
                    "heatmap": f"{name}_heatmap.png",
+                   "trajectory": f"{name}_trajectory.png",
                    "note": "Estimations (échelle déduite de la taille du joueur, caméra fixe supposée)."})
     (out / f"{name}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
     return result
