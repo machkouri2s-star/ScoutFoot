@@ -30,6 +30,27 @@ VAL_COLS = ["video", "true_distance_m", "est_distance_m", "dist_err_pct", "true_
 st.set_page_config(page_title="ScoutFoot", page_icon="⚽", layout="wide")
 db.init()
 
+# ----------------------------------------------------------------------------- thème : blanc, beige, vert, touche de rouge
+VERT, VERT_FONCE, BEIGE, ROUGE = "#2E7D4F", "#1F5A38", "#F5EFE0", "#C0392B"
+PALETTE = [VERT, ROUGE, "#C9B99A", VERT_FONCE]   # couleurs des graphiques
+st.markdown(f"""
+<style>
+h1, h2, h3 {{ color: {VERT_FONCE}; }}
+h1 {{ border-bottom: 3px solid {ROUGE}; padding-bottom: 6px; }}
+[data-testid="stSidebar"] {{ background-color: {BEIGE}; border-right: 1px solid #E3D9BF; }}
+.stButton > button, .stFormSubmitButton > button {{
+    background-color: {VERT}; color: #FFFFFF; border: none; border-radius: 8px; }}
+.stButton > button:hover, .stFormSubmitButton > button:hover {{
+    background-color: {ROUGE}; color: #FFFFFF; }}
+.stButton > button:disabled {{ background-color: #CFC6AE; color: #FFFFFF; }}
+[data-testid="stMetric"] {{
+    background-color: {BEIGE}; border-left: 4px solid {ROUGE};
+    padding: 10px 14px; border-radius: 8px; }}
+[data-testid="stExpander"] {{ background-color: #FFFFFF; border: 1px solid #E3D9BF; border-radius: 8px; }}
+[data-testid="stForm"] {{ background-color: {BEIGE}; border: 1px solid #E3D9BF; border-radius: 10px; }}
+</style>
+""", unsafe_allow_html=True)
+
 # Sur l'ordinateur du stand, le moteur vidéo (ultralytics) est installé : analyse en direct possible.
 # Sur la version en ligne (hébergement gratuit), il est absent : on affiche des analyses pré-calculées.
 VIDEO_ENGINE = importlib.util.find_spec("ultralytics") is not None
@@ -66,6 +87,11 @@ POSITIONS = ["FW", "MF", "DF"]
 
 
 # =============================================================================== utilitaires
+def hex_rgba(h, a):
+    h = h.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{a})"
+
+
 @st.cache_data
 def load_demo():
     path = BASE / "players_demo_v2.csv"
@@ -150,12 +176,14 @@ def show_validation_summary():
 def radar_video(items, title=""):
     fig = go.Figure()
     names = [IND_LABELS[k] for k in IND]
-    for name, comps in items:
+    for i, (name, comps) in enumerate(items):
         vals = [comps[k] for k in IND]
+        col = PALETTE[i % len(PALETTE)]
         fig.add_trace(go.Scatterpolar(r=vals + vals[:1], theta=names + names[:1],
-                                      fill="toself", name=name))
-    fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100])), title=title,
-                      height=380, margin=dict(t=50, b=20))
+                                      fill="toself", name=name, line=dict(color=col),
+                                      fillcolor=hex_rgba(col, 0.25)))
+    fig.update_layout(polar=dict(bgcolor=BEIGE, radialaxis=dict(range=[0, 100])), title=title,
+                      height=380, margin=dict(t=50, b=20), paper_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
@@ -163,9 +191,10 @@ def radar_attrs(row):
     vals = [row[a] for a in ATTRS]
     names = [LABELS_FR[a] for a in ATTRS]
     fig = go.Figure(go.Scatterpolar(r=vals + vals[:1], theta=names + names[:1], fill="toself",
-                                    name=row["name"]))
-    fig.update_layout(polar=dict(radialaxis=dict(range=[0, 100])), height=380,
-                      margin=dict(t=30, b=20))
+                                    name=row["name"], line=dict(color=VERT),
+                                    fillcolor=hex_rgba(VERT, 0.25)))
+    fig.update_layout(polar=dict(bgcolor=BEIGE, radialaxis=dict(range=[0, 100])), height=380,
+                      margin=dict(t=30, b=20), paper_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
@@ -197,12 +226,13 @@ def render_result(stem, res, owner=False):
         with t2:
             kmh = pd.Series([None if v is None else v for v in res["trace_kmh"]],
                             dtype=float).rolling(3, center=True, min_periods=1).mean()
-            fig = go.Figure(go.Scatter(x=res["trace_t"], y=kmh, mode="lines", name="vitesse"))
-            fig.add_hline(y=round(SPRINT_MS * 3.6, 1), line_dash="dash",
+            fig = go.Figure(go.Scatter(x=res["trace_t"], y=kmh, mode="lines", name="vitesse",
+                                       line=dict(color=VERT)))
+            fig.add_hline(y=round(SPRINT_MS * 3.6, 1), line_dash="dash", line_color=ROUGE,
                           annotation_text=f"seuil de sprint ({SPRINT_MS * 3.6:.1f} km/h)")
             fig.update_layout(height=340, xaxis_title="temps (s)", yaxis_title="km/h",
                               title="Vitesse au cours du temps (moyenne mobile sur 3 mesures)",
-                              margin=dict(t=50, b=30))
+                              margin=dict(t=50, b=30), plot_bgcolor=BEIGE, paper_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(fig, width="stretch", key=f"spd_{stem}")
     if owner:
         with st.expander("Validation : comparer avec une mesure réelle"):

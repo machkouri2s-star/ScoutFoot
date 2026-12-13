@@ -117,6 +117,12 @@ def quality_warnings(res: dict) -> list:
     return w
 
 
+def scout_cmap():
+    """Palette ScoutFoot : beige (faible) -> vert -> rouge (intense)."""
+    from matplotlib.colors import LinearSegmentedColormap
+    return LinearSegmentedColormap.from_list("scoutfoot", ["#F5EFE0", "#2E7D4F", "#C0392B"])
+
+
 def make_heatmap(xs, ys, background_bgr, out_png):
     import matplotlib
     matplotlib.use("Agg")
@@ -129,7 +135,7 @@ def make_heatmap(xs, ys, background_bgr, out_png):
     fig, ax = plt.subplots(figsize=(8, 8 * h / w))
     ax.imshow(background_bgr[:, :, ::-1], extent=[0, w, h, 0])
     ax.imshow(np.ma.masked_less(grid, grid.max() * 0.05), extent=[0, w, h, 0],
-              cmap="jet", alpha=0.55)
+              cmap=scout_cmap(), alpha=0.6)
     ax.axis("off")
     fig.savefig(out_png, bbox_inches="tight", dpi=110)
     plt.close(fig)
@@ -150,7 +156,7 @@ def make_trajectory(xs, ys, kmh, background_bgr, out_png):
     segs = np.concatenate([pts[:-1], pts[1:]], axis=1)[:len(v)]
     fig, ax = plt.subplots(figsize=(8, 8 * h / w))
     ax.imshow(background_bgr[:, :, ::-1], extent=[0, w, h, 0])
-    lc = LineCollection(segs, cmap="plasma", linewidths=3)
+    lc = LineCollection(segs, cmap=scout_cmap(), linewidths=3)
     lc.set_array(v)
     lc.set_clim(0, max(float(v.max()) if len(v) else 1.0, 10.0))
     ax.add_collection(lc)
